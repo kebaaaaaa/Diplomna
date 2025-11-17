@@ -1,0 +1,43 @@
+html, body, #map {
+	height: 100%;
+	margin: 0;
+	padding: 0;
+}
+.toolbar {
+	position: absolute;
+	top: 10px;
+	left: 10px;
+	background: rgba(255,255,255,0.95);
+	padding: 8px 10px;
+	border-radius: 6px;
+	box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	z-index: 5;
+}
+.toolbar select, .toolbar button {
+	font-size: 14px;
+}
+.legend {
+	position: absolute;
+	bottom: 12px;
+	left: 12px;
+	background: rgba(255,255,255,0.95);
+	padding: 6px 8px;
+	border-radius: 6px;
+	box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+	font-size: 13px;
+	line-height: 1.4;
+}
+.legend .chip {
+	display: inline-block;
+	width: 12px;
+	height: 12px;
+	margin-right: 6px;
+	vertical-align: -2px;
+	border: 1px solid rgba(0,0,0,0.2);
+}
+.chip-one { background: rgba(0, 150, 136, 0.35); }
+.chip-zero { background: rgba(244, 67, 54, 0.35); }
+

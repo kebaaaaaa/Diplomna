@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Login</title>
+		<link rel="stylesheet" href="/styles.css">
+		<style>
+			.container {
+				position: absolute;
+				inset: 0;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+			}
+			.card {
+				background: #fff;
+				border-radius: 8px;
+				box-shadow: 0 2px 16px rgba(0,0,0,0.15);
+				padding: 20px;
+				width: 320px;
+			}
+			.card h1 { margin: 0 0 12px; font-size: 18px; }
+			.card input, .card button {
+				width: 100%;
+				font-size: 14px;
+				padding: 10px 12px;
+				margin: 6px 0;
+			}
+			.error { color: #B71C1C; font-size: 13px; min-height: 18px; }
+			.role-toggle {
+				display: flex;
+				gap: 8px;
+				margin-bottom: 10px;
+			}
+			.role-toggle button {
+				flex: 1;
+				border: 1px solid #ccc;
+				background: #f5f5f5;
+				cursor: pointer;
+			}
+			.role-toggle button.active {
+				border-color: #1976d2;
+				background: #1976d2;
+				color: #fff;
+			}
+			.admin-fields {
+				width: 100%;
+				margin: 6px 0;
+			}
+			.admin-fields input {
+				width: 100%;
+				margin: 0;
+				box-sizing: border-box;
+			}
+			.admin-fields.hidden {
+				display: none;
+			}
+		</style>
+	</head>
+	<body>
+		<div class="container">
+			<div class="card">
+				<h1>Select Access</h1>
+				<div class="role-toggle">
+					<button type="button" data-role="client" class="active">Client</button>
+					<button type="button" data-role="admin">Admin</button>
+				</div>
+				<div id="adminFields" class="admin-fields hidden">
+					<input id="token" type="password" placeholder="Admin token">
+				</div>
+				<button id="loginBtn">Continue</button>
+				<div id="error" class="error"></div>
+			</div>
+		</div>
+		<script src="/login.js" type="module"></script>
+	</body>
+</html>
+

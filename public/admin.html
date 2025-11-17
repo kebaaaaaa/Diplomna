@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>Zone Admin</title>
+		<link rel="stylesheet" href="/styles.css">
+	</head>
+	<body>
+		<div class="toolbar">
+			<label for="zoneType">Zone type:</label>
+			<select id="zoneType">
+				<option value="one">one (returns 1)</option>
+				<option value="zero">zero (returns 0)</option>
+			</select>
+			<button id="drawPolyBtn">Draw Polygon</button>
+			<button id="drawRectBtn">Draw Rectangle</button>
+			<button id="drawCircleBtn">Draw Circle</button>
+			<button id="cancelDrawBtn">Cancel</button>
+			<button id="savePolyBtn">Save Polygon</button>
+			<button id="deleteSelectedBtn">Delete Selected</button>
+			<button id="logoutBtn" style="margin-left: auto;">Logout</button>
+		</div>
+		<div id="map"></div>
+		<div class="legend">
+			<div><span class="chip chip-one"></span>Zone type 'one' (returns 1)</div>
+			<div><span class="chip chip-zero"></span>Zone type 'zero' (returns 0)</div>
+		</div>
+		<script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+		<script src="/admin.js" type="module"></script>
+	</body>
+</html>
+
