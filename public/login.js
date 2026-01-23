@@ -41,6 +41,15 @@ async function init() {
 		});
 	});
 
+	// Press Enter to log in (same as clicking Continue)
+	document.addEventListener("keydown", (e) => {
+		if (e.key !== "Enter") return;
+		// Avoid interfering with role toggle button focus/activation
+		if (document.activeElement && document.activeElement.tagName === "BUTTON") return;
+		e.preventDefault();
+		loginBtn.click();
+	});
+
 	// Auto-select role based on next parameter or stored preference
 	const nextUrl = getNext("/");
 	const isAdminRedirect = nextUrl.includes("admin.html");

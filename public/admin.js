@@ -127,6 +127,48 @@ function shiftUntilNoOverlap(existingPolygons, polygon, maxSteps = 300, stepMete
 	return candidate;
 }
 
+// Toast notification system
+function showToast(message, type = "info", duration = 3000) {
+	const container = document.getElementById("toastContainer");
+	if (!container) return;
+
+	const toast = document.createElement("div");
+	toast.className = `toast ${type}`;
+	
+	const content = document.createElement("div");
+	content.className = "toast-content";
+	content.textContent = message;
+	
+	const closeBtn = document.createElement("button");
+	closeBtn.className = "toast-close";
+	closeBtn.textContent = "×";
+	closeBtn.setAttribute("aria-label", "Close");
+	
+	toast.appendChild(content);
+	toast.appendChild(closeBtn);
+	container.appendChild(toast);
+	
+	// Auto-dismiss after duration
+	const timeoutId = setTimeout(() => {
+		dismissToast(toast);
+	}, duration);
+	
+	// Manual close
+	closeBtn.addEventListener("click", () => {
+		clearTimeout(timeoutId);
+		dismissToast(toast);
+	});
+	
+	return toast;
+}
+
+function dismissToast(toast) {
+	toast.classList.add("fade-out");
+	setTimeout(() => {
+		toast.remove();
+	}, 300);
+}
+
 async function init() {
 	// Check if authenticated via cookie
 	const authCheck = await fetch("/api/admin/check", {
@@ -139,7 +181,7 @@ async function init() {
 	}
 	const apiKey = await getApiKey();
 	if (!apiKey) {
-		alert("Missing GMAPS_API_KEY on server. Set it and restart the server.");
+		showToast("Missing GMAPS_API_KEY on server. Set it and restart the server.", "error", 5000);
 		return;
 	}
 	await loadGoogleMaps(apiKey, "drawing");
@@ -169,6 +211,9 @@ async function init() {
 	let currentPolygon = null;
 	let selectedOverlay = null;
 	let existingPolygons = []; // GeoJSON polygons for overlap checks
+	let movementLocked = true; // Start with movement locked
+	let zonePolygonMap = new Map(); // Map zone IDs to their polygon objects
+	let zoneIdToIndexMap = new Map(); // Map zone IDs to their index in existingPolygons
 
 	function applyTypeStyle(polygon, type) {
 		const style = colorForType(type);
@@ -186,21 +231,70 @@ async function init() {
 	}
 
 	function makeSelectable(polygon, zone) {
+		polygon.__zoneId = zone.id;
+		polygon.__zoneType = zone.type;
+		zonePolygonMap.set(zone.id, polygon);
+		
+		// Update draggable state based on lock
+		polygon.setDraggable(!movementLocked);
+		
 		polygon.addListener("click", () => {
 			if (selectedOverlay) {
 				selectedOverlay.setEditable(false);
 			}
 			selectedOverlay = polygon;
 			polygon.setEditable(true);
-			polygon.__zoneId = zone.id;
-			polygon.__zoneType = zone.type;
+		});
+		
+		// Listen for dragend to save updated coordinates
+		polygon.addListener("dragend", async () => {
+			if (!polygon.__zoneId) return;
+			
+			const path = polygon.getPath().getArray();
+			const updatedPolygon = toGeoJsonPolygonFromPath(path);
+			
+			// Update the zone on the server
+			const res = await fetch(`/api/zones/${polygon.__zoneId}`, {
+				method: "PUT",
+				headers: {
+					"Content-Type": "application/json"
+				},
+				credentials: "include",
+				body: JSON.stringify({ polygon: updatedPolygon })
+			});
+			
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}));
+				showToast("Failed to update zone: " + (err.error || res.statusText), "error");
+				// Reload the zone to revert the change
+				const zonesRes = await fetch("/api/zones");
+				const { zones } = await zonesRes.json();
+				const zone = zones.find(z => z.id === polygon.__zoneId);
+				if (zone) {
+					const paths = zone.polygon.coordinates[0].map(([lng, lat]) => ({ lat, lng }));
+					polygon.setPath(paths);
+					// Update existingPolygons at the correct index
+					const idx = zoneIdToIndexMap.get(polygon.__zoneId);
+					if (idx !== undefined) {
+						existingPolygons[idx] = zone.polygon;
+					}
+				}
+				return;
+			}
+			
+			// Update existingPolygons array at the correct index
+			const idx = zoneIdToIndexMap.get(polygon.__zoneId);
+			if (idx !== undefined) {
+				existingPolygons[idx] = updatedPolygon;
+			}
 		});
 	}
 
 	// Load existing zones
 	const zonesRes = await fetch("/api/zones");
 	const { zones } = await zonesRes.json();
-	for (const z of zones) {
+	for (let i = 0; i < zones.length; i++) {
+		const z = zones[i];
 		const style = colorForType(z.type);
 		const paths = z.polygon.coordinates[0].map(([lng, lat]) => ({ lat, lng }));
 		const poly = new google.maps.Polygon({
@@ -211,11 +305,42 @@ async function init() {
 			strokeColor: style.strokeColor,
 			strokeOpacity: 0.9,
 			strokeWeight: 2,
-			editable: false
+			editable: false,
+			draggable: !movementLocked
 		});
 		makeSelectable(poly, z);
 		existingPolygons.push(z.polygon);
+		zoneIdToIndexMap.set(z.id, i);
 	}
+
+	// Menu toggle
+	const toolbar = document.getElementById("toolbar");
+	const toolbarOverlay = document.getElementById("toolbarOverlay");
+	const menuToggle = document.getElementById("menuToggle");
+	const menuClose = document.getElementById("menuClose");
+	
+	function openMenu() {
+		toolbar.classList.add("open");
+		toolbarOverlay.classList.add("active");
+	}
+	
+	function closeMenu() {
+		toolbar.classList.remove("open");
+		toolbarOverlay.classList.remove("active");
+	}
+	
+	menuToggle.addEventListener("click", (e) => {
+		e.stopPropagation();
+		openMenu();
+	});
+	
+	menuClose.addEventListener("click", () => {
+		closeMenu();
+	});
+	
+	toolbarOverlay.addEventListener("click", () => {
+		closeMenu();
+	});
 
 	// UI controls
 	const zoneTypeEl = document.getElementById("zoneType");
@@ -225,6 +350,7 @@ async function init() {
 	const cancelBtn = document.getElementById("cancelDrawBtn");
 	const saveBtn = document.getElementById("savePolyBtn");
 	const deleteBtn = document.getElementById("deleteSelectedBtn");
+	const lockUnlockBtn = document.getElementById("lockUnlockBtn");
 	const adminTokenEl = document.getElementById("adminToken");
 	// Hide token input since we use cookies now
 	if (adminTokenEl) {
@@ -238,19 +364,66 @@ async function init() {
 	drawBtn.addEventListener("click", () => {
 		clearCurrentPolygon();
 		drawingManager.setDrawingMode(google.maps.drawing.OverlayType.POLYGON);
+		closeMenu();
 	});
 	drawRectBtn.addEventListener("click", () => {
 		clearCurrentPolygon();
 		drawingManager.setDrawingMode(google.maps.drawing.OverlayType.RECTANGLE);
+		closeMenu();
 	});
 	drawCircleBtn.addEventListener("click", () => {
 		clearCurrentPolygon();
 		drawingManager.setDrawingMode(google.maps.drawing.OverlayType.CIRCLE);
+		closeMenu();
+	});
+
+	// After selecting a zone type: only close the dropdown (keep the slide menu open)
+	zoneTypeEl.addEventListener("change", () => {
+		zoneTypeEl.blur();
 	});
 
 	cancelBtn.addEventListener("click", () => {
 		drawingManager.setDrawingMode(null);
 		clearCurrentPolygon();
+	});
+
+	// ESC key to cancel zone creation
+	document.addEventListener("keydown", (event) => {
+		// Don't hijack keys while using form controls (select/input/etc.)
+		const tag = document.activeElement?.tagName;
+		if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || document.activeElement?.isContentEditable) {
+			return;
+		}
+
+		// Enter key: save polygon
+		if (event.key === "Enter") {
+			// Only save if we have an unsaved polygon and not currently drawing
+			if (currentPolygon && drawingManager.getDrawingMode() === null) {
+				event.preventDefault();
+				saveBtn.click();
+			}
+			return;
+		}
+
+		// Delete key: delete selected zone
+		if (event.key === "Delete" || event.key === "Backspace" || event.keyCode === 46 || event.keyCode === 8) {
+			if (selectedOverlay && selectedOverlay.__zoneId) {
+				event.preventDefault();
+				deleteSelectedZone();
+			}
+			return;
+		}
+
+		if (event.key === "Escape" || event.keyCode === 27) {
+			// Cancel drawing mode if active
+			if (drawingManager.getDrawingMode() !== null) {
+				drawingManager.setDrawingMode(null);
+			}
+			// Clear current polygon if it exists (unsaved)
+			if (currentPolygon) {
+				clearCurrentPolygon();
+			}
+		}
 	});
 
 	google.maps.event.addListener(drawingManager, "overlaycomplete", (event) => {
@@ -279,7 +452,7 @@ async function init() {
 		if (adjusted !== polygonGeo) {
 			const paths = toPathFromGeoJsonPolygon(adjusted);
 			overlay.setPath(paths);
-			alert("New zone overlapped existing zones and was shifted automatically.");
+			showToast("New zone overlapped existing zones and was shifted automatically.", "warning");
 		}
 		currentPolygon = overlay;
 		applyTypeStyle(currentPolygon, zoneTypeEl.value);
@@ -287,12 +460,12 @@ async function init() {
 
 	saveBtn.addEventListener("click", async () => {
 		if (!currentPolygon) {
-			alert("Draw a polygon first.");
+			showToast("Draw a polygon first.", "warning");
 			return;
 		}
 		const path = currentPolygon.getPath().getArray();
 		if (path.length < 3) {
-			alert("Polygon must have at least 3 points.");
+			showToast("Polygon must have at least 3 points.", "warning");
 			return;
 		}
 		const polygon = toGeoJsonPolygonFromPath(path);
@@ -307,23 +480,27 @@ async function init() {
 		});
 		if (!res.ok) {
 			const err = await res.json().catch(() => ({}));
-			alert("Failed to save zone: " + (err.error || res.statusText));
+			showToast("Failed to save zone: " + (err.error || res.statusText), "error");
 			return;
 		}
 		const saved = await res.json();
 		// Convert currentPolygon into a non-editable, selectable polygon
 		currentPolygon.setEditable(false);
+		currentPolygon.setDraggable(!movementLocked);
 		currentPolygon.__zoneId = saved.id;
 		currentPolygon.__zoneType = saved.type;
 		makeSelectable(currentPolygon, saved);
+		const newIndex = existingPolygons.length;
 		existingPolygons.push(saved.polygon);
+		zoneIdToIndexMap.set(saved.id, newIndex);
 		currentPolygon = null;
-		alert("Zone saved.");
+		showToast("Zone saved successfully.", "success");
 	});
 
-	deleteBtn.addEventListener("click", async () => {
+	// Delete zone function (reusable for button and keyboard)
+	async function deleteSelectedZone() {
 		if (!selectedOverlay || !selectedOverlay.__zoneId) {
-			alert("Select an existing zone to delete (click on it).");
+			showToast("Select an existing zone to delete (click on it).", "warning");
 			return;
 		}
 		const id = selectedOverlay.__zoneId;
@@ -333,12 +510,48 @@ async function init() {
 		});
 		if (!res.ok) {
 			const err = await res.json().catch(() => ({}));
-			alert("Failed to delete zone: " + (err.error || res.statusText));
+			showToast("Failed to delete zone: " + (err.error || res.statusText), "error");
 			return;
+		}
+		zonePolygonMap.delete(id);
+		const idx = zoneIdToIndexMap.get(id);
+		if (idx !== undefined) {
+			existingPolygons.splice(idx, 1);
+			zoneIdToIndexMap.delete(id);
+			// Update indices for zones after the deleted one
+			zoneIdToIndexMap.forEach((index, zoneId) => {
+				if (index > idx) {
+					zoneIdToIndexMap.set(zoneId, index - 1);
+				}
+			});
 		}
 		selectedOverlay.setMap(null);
 		selectedOverlay = null;
-		alert("Zone deleted.");
+		showToast("Zone deleted successfully.", "success");
+	}
+
+	deleteBtn.addEventListener("click", deleteSelectedZone);
+
+	// Lock/Unlock movement toggle
+	lockUnlockBtn.addEventListener("click", () => {
+		movementLocked = !movementLocked;
+		
+		// Update all polygons' draggable state
+		zonePolygonMap.forEach((polygon) => {
+			polygon.setDraggable(!movementLocked);
+		});
+		
+		// Also update currentPolygon if it exists
+		if (currentPolygon) {
+			currentPolygon.setDraggable(!movementLocked);
+		}
+		
+		// Update button text
+		if (movementLocked) {
+			lockUnlockBtn.textContent = "Unlock Figure";
+		} else {
+			lockUnlockBtn.textContent = "Lock Figure";
+		}
 	});
 
 	// Logout button

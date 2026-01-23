@@ -21,7 +21,33 @@ const publicDir = path.join(__dirname, "public");
 app.use(cors({ origin: true, credentials: true }));
 app.use(cookieParser());
 app.use(express.json({ limit: "2mb" }));
-app.use(express.static(publicDir, { extensions: ["html"] }));
+
+// Protect admin.html - must be authenticated (must be before static middleware)
+app.get("/admin.html", (req, res) => {
+	const provided = req.cookies?.adminToken || req.header("X-Admin-Token") || "";
+	const expected = process.env.ADMIN_TOKEN || "";
+	if (!expected) {
+		return res.status(500).send("ADMIN_TOKEN not configured on server");
+	}
+	if (provided !== expected) {
+		// Redirect to login page with next parameter
+		return res.redirect(`/login.html?next=${encodeURIComponent("/admin.html")}`);
+	}
+	res.sendFile(path.join(publicDir, "admin.html"));
+});
+
+// Static file serving - exclude admin.html since it's handled above
+const staticMiddleware = express.static(publicDir, { 
+	extensions: ["html"],
+	index: false
+});
+app.use((req, res, next) => {
+	// Don't serve admin.html via static middleware - it's protected by route handler above
+	if (req.path.includes("admin.html") || req.path.endsWith("/admin.html")) {
+		return next();
+	}
+	staticMiddleware(req, res, next);
+});
 
 function loadZones() {
 	const exists = fs.existsSync(dataFile);
@@ -40,9 +66,121 @@ function loadZones() {
 function saveZones(zones) {
 	const payload = JSON.stringify(zones, null, 2);
 	fs.writeFileSync(dataFile, payload, "utf8");
+	// Auto-generate zones.h for C code
+	generateZonesHeader(zones);
+}
+
+function generateZonesHeader(zones) {
+	const headerPath = process.env.ZONES_H_PATH;
+	
+	// Skip generation if ZONES_H_PATH is not set (e.g., on Render)
+	if (!headerPath) {
+		console.log(`[zones.h] ZONES_H_PATH not set, skipping header generation`);
+		return;
+	}
+	
+	console.log(`[zones.h] Starting generation to: ${headerPath}`);
+	console.log(`[zones.h] Zones count: ${zones?.zones?.length || 0}`);
+	
+	try {
+		if (!zones || !zones.zones || !Array.isArray(zones.zones)) {
+			throw new Error("Invalid zones structure - expected { zones: [...] }");
+		}
+		
+		// Ensure directory exists
+		const headerDir = path.dirname(headerPath);
+		console.log(`[zones.h] Ensuring directory exists: ${headerDir}`);
+		if (!fs.existsSync(headerDir)) {
+			fs.mkdirSync(headerDir, { recursive: true });
+			console.log(`[zones.h] Created directory: ${headerDir}`);
+		}
+		let content = `#ifndef ZONES_H
+#define ZONES_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+/* Auto-generated from zones.json (GeoJSON Polygon). */
+/* Coordinates: x=longitude, y=latitude in microdegrees (deg * 1e6). */
+
+typedef struct { int32_t x; int32_t y; } point_t;
+typedef struct { const char *type; const point_t *points; size_t count; } zone_t;
+
+`;
+
+		// Generate zone arrays
+		zones.zones.forEach((zone, index) => {
+			const ring = zone.polygon.coordinates[0];
+			content += `/* ================= ZONE ${index} ================= */\n`;
+			content += `/* id: ${zone.id}  type: ${zone.type} */\n\n`;
+			content += `static const point_t zone${index}_pts[] = {\n`;
+			
+			ring.forEach((coord, i) => {
+				const lng = Math.round(coord[0] * 1e6);
+				const lat = Math.round(coord[1] * 1e6);
+				const comma = i < ring.length - 1 ? "," : "";
+				content += `    {${lng}, ${lat}}${comma}\n`;
+			});
+			
+			content += `};\n\n`;
+		});
+
+		// Generate ZONES array
+		content += `static const zone_t ZONES[] = {\n`;
+		zones.zones.forEach((zone, index) => {
+			const comma = index < zones.zones.length - 1 ? "," : "";
+			content += `    { "${zone.type}",  zone${index}_pts, sizeof(zone${index}_pts)/sizeof(zone${index}_pts[0]) }${comma}\n`;
+		});
+		content += `};\n\n`;
+		content += `static const size_t ZONE_COUNT = sizeof(ZONES)/sizeof(ZONES[0]);\n\n`;
+
+		// Add point-in-polygon functions
+		content += `/* ================= POINT IN POLYGON (Ray Casting) ================= */\n\n`;
+		content += `static int point_in_polygon(int32_t x, int32_t y, const point_t *poly, size_t n)\n`;
+		content += `{\n`;
+		content += `    int inside = 0;\n`;
+		content += `    for (size_t i = 0, j = n - 1; i < n; j = i++)\n`;
+		content += `    {\n`;
+		content += `        int32_t xi = poly[i].x, yi = poly[i].y;\n`;
+		content += `        int32_t xj = poly[j].x, yj = poly[j].y;\n\n`;
+		content += `        int intersect = ((yi > y) != (yj > y)) &&\n`;
+		content += `            (x < (int64_t)(xj - xi) * (y - yi) / (yj - yi) + xi);\n\n`;
+		content += `        if (intersect) inside = !inside;\n`;
+		content += `    }\n`;
+		content += `    return inside;\n`;
+		content += `}\n\n`;
+		content += `static int find_zone(int32_t lon, int32_t lat)\n`;
+		content += `{\n`;
+		content += `    for (size_t i = 0; i < ZONE_COUNT; i++)\n`;
+		content += `        if (point_in_polygon(lon, lat, ZONES[i].points, ZONES[i].count))\n`;
+		content += `            return (int)i;\n`;
+		content += `    return -1;\n`;
+		content += `}\n\n`;
+		content += `#endif /* ZONES_H */\n`;
+
+		console.log(`[zones.h] Writing file...`);
+		fs.writeFileSync(headerPath, content, "utf8");
+		console.log(`✓ Generated zones.h at ${headerPath} with ${zones.zones.length} zones`);
+		
+		// Verify file was written
+		if (fs.existsSync(headerPath)) {
+			const stats = fs.statSync(headerPath);
+			console.log(`✓ File verified: ${stats.size} bytes written`);
+		} else {
+			console.error(`✗ File was not created at ${headerPath}`);
+		}
+	} catch (error) {
+		console.error(`✗ Failed to generate zones.h at ${headerPath}:`, error.message);
+		console.error(`✗ Error stack:`, error.stack);
+		// Don't throw - allow server to continue even if header generation fails
+	}
 }
 
 let store = loadZones();
+// Generate zones.h on startup if zones exist
+if (store.zones && store.zones.length > 0) {
+	generateZonesHeader(store);
+}
 
 function requireAdmin(req, res, next) {
 	// Check cookie first, then header (for backward compatibility)
@@ -144,6 +282,22 @@ app.get("/api/admin/check", requireAdmin, (req, res) => {
 	res.json({ ok: true });
 });
 
+// Manually regenerate zones.h (admin only)
+app.post("/api/admin/regenerate-header", requireAdmin, (req, res) => {
+	try {
+		console.log("[API] Manual zones.h regeneration requested");
+		generateZonesHeader(store);
+		res.json({ ok: true, message: "zones.h regenerated successfully", path: process.env.ZONES_H_PATH || "D:\\festo\\Diplomna\\Core\\Inc\\zones.h" });
+	} catch (error) {
+		console.error("[API] Error regenerating zones.h:", error);
+		res.status(500).json({ error: error.message, stack: error.stack });
+	}
+});
+
+app.get("/api/checks.json", (req, res) => {
+    res.sendFile(path.join(__dirname, "checks.json"));
+});
+
 // Point check: returns 1 for 'one' zone, 0 for 'zero' zone, "out of bounds" if none.
 app.post("/api/check", (req, res) => {
 	const { lat, lng } = req.body || {};
@@ -168,13 +322,14 @@ app.post("/api/check", (req, res) => {
 	res.json({ result: "out of bounds" });
 });
 
-// Serve root to client map by default
+// Redirect root to login page
 app.get("/", (req, res) => {
-	res.sendFile(path.join(publicDir, "client.html"));
+	res.redirect("/login.html");
 });
 
 app.listen(port, () => {
-	console.log(`Server running on http://localhost:${port}`);
+	console.log(`Server running on port ${port}`);
+	console.log(`Login page available at /login.html`);
 });
 
 

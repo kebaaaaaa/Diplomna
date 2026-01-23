@@ -7,25 +7,49 @@
 		<link rel="stylesheet" href="/styles.css">
 	</head>
 	<body>
-		<div class="toolbar">
-			<label for="zoneType">Zone type:</label>
-			<select id="zoneType">
-				<option value="one">one (returns 1)</option>
-				<option value="zero">zero (returns 0)</option>
-			</select>
-			<button id="drawPolyBtn">Draw Polygon</button>
-			<button id="drawRectBtn">Draw Rectangle</button>
-			<button id="drawCircleBtn">Draw Circle</button>
-			<button id="cancelDrawBtn">Cancel</button>
-			<button id="savePolyBtn">Save Polygon</button>
-			<button id="deleteSelectedBtn">Delete Selected</button>
-			<button id="logoutBtn" style="margin-left: auto;">Logout</button>
+		<button id="menuToggle" class="menu-toggle">☰</button>
+		<div class="toolbar-overlay" id="toolbarOverlay"></div>
+		<div class="toolbar" id="toolbar">
+			<div class="toolbar-header">
+				<h3>Zone Controls</h3>
+				<button id="menuClose" class="menu-close">×</button>
+			</div>
+			<div class="toolbar-content">
+				<div class="toolbar-section">
+					<label for="zoneType">Zone Type:</label>
+					<select id="zoneType">
+						<option value="one">Neprekusnata liniq</option>
+						<option value="zero">Prekusnata liniq</option>
+					</select>
+				</div>
+				<div class="toolbar-divider"></div>
+				<div class="toolbar-section">
+					<button id="drawPolyBtn">Draw Polygon</button>
+					<button id="drawRectBtn">Draw Rectangle</button>
+					<button id="drawCircleBtn">Draw Circle</button>
+				</div>
+				<div class="toolbar-divider"></div>
+				<div class="toolbar-section">
+					<button id="savePolyBtn">Save Polygon</button>
+					<button id="cancelDrawBtn">Cancel</button>
+				</div>
+				<div class="toolbar-divider"></div>
+				<div class="toolbar-section">
+					<button id="lockUnlockBtn">Unlock Figure</button>
+					<button id="deleteSelectedBtn">Delete Selected</button>
+				</div>
+				<div class="toolbar-divider"></div>
+				<div class="toolbar-section">
+					<button id="logoutBtn">Logout</button>
+				</div>
+			</div>
 		</div>
 		<div id="map"></div>
 		<div class="legend">
-			<div><span class="chip chip-one"></span>Zone type 'one' (returns 1)</div>
-			<div><span class="chip chip-zero"></span>Zone type 'zero' (returns 0)</div>
+			<div><span class="chip chip-one"></span>Zone type 'one' (Neprekusnata liniq)</div>
+			<div><span class="chip chip-zero"></span>Zone type 'zero' (Prekusnata liniq)</div>
 		</div>
+		<div id="toastContainer" class="toast-container"></div>
 		<script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
 		<script src="/admin.js" type="module"></script>
 	</body>
