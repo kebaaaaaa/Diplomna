@@ -159,19 +159,31 @@ typedef struct { const char *type; const point_t *points; size_t count; } zone_t
 		content += `#endif /* ZONES_H */\n`;
 
 		console.log(`[zones.h] Writing file...`);
-		fs.writeFileSync(headerPath, content, "utf8");
-		console.log(`✓ Generated zones.h at ${headerPath} with ${zones.zones.length} zones`);
-		
-		// Verify file was written
-		if (fs.existsSync(headerPath)) {
-			const stats = fs.statSync(headerPath);
-			console.log(`✓ File verified: ${stats.size} bytes written`);
-		} else {
-			console.error(`✗ File was not created at ${headerPath}`);
+		try {
+			fs.writeFileSync(headerPath, content, "utf8");
+			console.log(`✓ Generated zones.h at ${headerPath} with ${zones.zones.length} zones`);
+			
+			// Verify file was written
+			if (fs.existsSync(headerPath)) {
+				const stats = fs.statSync(headerPath);
+				console.log(`✓ File verified: ${stats.size} bytes written`);
+			} else {
+				console.error(`✗ File was not created at ${headerPath}`);
+			}
+		} catch (writeError) {
+			if (writeError.code === 'EPERM' || writeError.code === 'EBUSY' || writeError.code === 'EACCES') {
+				console.error(`✗ Cannot write to ${headerPath} - file is locked or in use`);
+				console.error(`  Please close zones.h in STM32CubeIDE (or any other editor) and try again.`);
+				console.error(`  You can manually regenerate it by calling: POST /api/admin/regenerate-header`);
+			} else {
+				throw writeError;
+			}
 		}
 	} catch (error) {
 		console.error(`✗ Failed to generate zones.h at ${headerPath}:`, error.message);
-		console.error(`✗ Error stack:`, error.stack);
+		if (error.code !== 'EPERM' && error.code !== 'EBUSY' && error.code !== 'EACCES') {
+			console.error(`✗ Error stack:`, error.stack);
+		}
 		// Don't throw - allow server to continue even if header generation fails
 	}
 }
@@ -294,8 +306,69 @@ app.post("/api/admin/regenerate-header", requireAdmin, (req, res) => {
 	}
 });
 
-app.get("/api/checks.json", (req, res) => {
-    res.sendFile(path.join(__dirname, "checks.json"));
+// Debug endpoint: test coordinates and show zone info
+app.get("/api/debug/check", (req, res) => {
+	const lat = parseFloat(req.query.lat);
+	const lng = parseFloat(req.query.lng);
+	
+	if (Number.isNaN(lat) || Number.isNaN(lng)) {
+		return res.status(400).json({ error: "Provide lat and lng as query parameters" });
+	}
+	
+	const point = { type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] } };
+	const results = [];
+	
+	for (const z of store.zones) {
+		const poly = { type: "Feature", geometry: z.polygon };
+		const isInside = booleanPointInPolygon(point, poly);
+		
+		// Calculate approximate center (average of coordinates)
+		const coords = z.polygon.coordinates[0];
+		const avgLng = coords.reduce((sum, [lng]) => sum + lng, 0) / coords.length;
+		const avgLat = coords.reduce((sum, [, lat]) => sum + lat, 0) / coords.length;
+		
+		// Calculate bounds
+		const lngs = coords.map(([lng]) => lng);
+		const lats = coords.map(([, lat]) => lat);
+		const minLng = Math.min(...lngs);
+		const maxLng = Math.max(...lngs);
+		const minLat = Math.min(...lats);
+		const maxLat = Math.max(...lats);
+		
+		// Calculate distance from point to center (rough estimate in meters)
+		const dLat = (lat - avgLat) * 111320; // meters per degree latitude
+		const dLng = (lng - avgLng) * 111320 * Math.cos(avgLat * Math.PI / 180); // meters per degree longitude at this latitude
+		const distanceMeters = Math.sqrt(dLat * dLat + dLng * dLng);
+		
+		results.push({
+			zoneId: z.id,
+			type: z.type,
+			inside: isInside,
+			center: {
+				lat: avgLat,
+				lng: avgLng
+			},
+			bounds: {
+				minLat,
+				maxLat,
+				minLng,
+				maxLng
+			},
+			pointCount: coords.length,
+			distanceFromCenter: Math.round(distanceMeters),
+			pointIsInBounds: lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng
+		});
+	}
+	
+	res.json({
+		testPoint: { lat, lng },
+		zones: results,
+		summary: {
+			totalZones: store.zones.length,
+			zonesChecked: results.length,
+			insideAny: results.some(r => r.inside)
+		}
+	});
 });
 
 // Point check: returns 1 for 'one' zone, 0 for 'zero' zone, "out of bounds" if none.
@@ -304,21 +377,34 @@ app.post("/api/check", (req, res) => {
 	if (typeof lat !== "number" || typeof lng !== "number") {
 		return res.status(400).json({ error: "lat and lng must be numbers" });
 	}
+	
+	// Debug logging
+	console.log(`[CHECK] Received point: lat=${lat}, lng=${lng}`);
+	console.log(`[CHECK] Total zones: ${store.zones.length}`);
+	
 	// Turf expects [lng, lat]
 	const point = { type: "Feature", geometry: { type: "Point", coordinates: [lng, lat] } };
+	
 	// Evaluate 'one' zones first
 	for (const z of store.zones.filter((z) => z.type === "one")) {
 		const poly = { type: "Feature", geometry: z.polygon };
-		if (booleanPointInPolygon(point, poly)) {
+		const isInside = booleanPointInPolygon(point, poly);
+		console.log(`[CHECK] Zone ${z.id} (type: ${z.type}): inside=${isInside}`);
+		if (isInside) {
+			console.log(`[CHECK] ✓ Point is in zone ${z.id} (type: ${z.type})`);
 			return res.json({ result: 1, zoneId: z.id, type: z.type });
 		}
 	}
 	for (const z of store.zones.filter((z) => z.type === "zero")) {
 		const poly = { type: "Feature", geometry: z.polygon };
-		if (booleanPointInPolygon(point, poly)) {
+		const isInside = booleanPointInPolygon(point, poly);
+		console.log(`[CHECK] Zone ${z.id} (type: ${z.type}): inside=${isInside}`);
+		if (isInside) {
+			console.log(`[CHECK] ✓ Point is in zone ${z.id} (type: ${z.type})`);
 			return res.json({ result: 0, zoneId: z.id, type: z.type });
 		}
 	}
+	console.log(`[CHECK] ✗ Point is out of bounds`);
 	res.json({ result: "out of bounds" });
 });
 
